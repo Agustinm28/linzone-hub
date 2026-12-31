@@ -26,6 +26,7 @@ var embeddedUdevRules string
 
 func main() {
 	startInTray := flag.Bool("tray", false, "Start minimized in the system tray")
+	windowOnly := flag.Bool("window-only", false, "Run only the GUI window (spawned on demand by the tray host)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	statusJSON := flag.Bool("status-json", false, "Print live device status JSON snapshot and exit")
 	setAncMode := flag.String("set-anc", "", "Set ANC/Ambient mode (anc, ambient, custom, off) and exit")
@@ -63,14 +64,20 @@ func main() {
 		return
 	}
 
-	guard, primary, err := acquireSingleInstance(!*startInTray)
-	if err != nil {
-		log.Printf("single-instance lock warning: %v", err)
-	} else if !primary {
-		log.Println("OpenINZONE is already running")
-		return
+	if !*windowOnly {
+		guard, primary, err := acquireSingleInstance(!*startInTray)
+		if err != nil {
+			log.Printf("single-instance lock warning: %v", err)
+		} else if !primary {
+			log.Println("OpenINZONE is already running")
+			return
+		}
+		defer guard.Release()
+
+		if runTrayHost(*startInTray, service, appIcon) {
+			return
+		}
 	}
-	defer guard.Release()
 
 	var quitting atomic.Bool
 
@@ -86,7 +93,7 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Linux: application.LinuxOptions{
-			DisableQuitOnLastWindowClosed: true,
+			DisableQuitOnLastWindowClosed: !*windowOnly,
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -99,7 +106,7 @@ func main() {
 		Height:           940,
 		MinWidth:         660,
 		MinHeight:        620,
-		Hidden:           *startInTray,
+		Hidden:           *startInTray && !*windowOnly,
 		BackgroundColour: application.NewRGB(13, 13, 16),
 		URL:              "/",
 		Linux: application.LinuxWindow{
@@ -107,39 +114,66 @@ func main() {
 		},
 	})
 
-	var tray interface{ Stop() }
-	quitApp := func() {
-		if quitting.Swap(true) {
-			return
+	if *windowOnly {
+		onWindowClose := func(_ *application.WindowEvent) {
+			if quitting.Swap(true) {
+				return
+			}
+			if !service.ShouldCloseToTray() {
+				notifyRunningInstance(inzoneapp.SocketPath(), "QUIT\n")
+			}
 		}
-		if tray != nil {
-			tray.Stop()
+		mainWindow.RegisterHook(events.Linux.WindowDeleteEvent, onWindowClose)
+		mainWindow.RegisterHook(events.Common.WindowClosing, onWindowClose)
+	} else {
+		var tray interface{ Stop() }
+		quitApp := func() {
+			if quitting.Swap(true) {
+				return
+			}
+			if tray != nil {
+				tray.Stop()
+			}
+			service.ClearStatusSnapshot()
+			app.Quit()
 		}
-		service.ClearStatusSnapshot()
-		app.Quit()
-	}
 
-	hideToTray := func(event *application.WindowEvent) {
-		if quitting.Load() {
-			return
+		hideToTray := func(event *application.WindowEvent) {
+			if quitting.Load() {
+				return
+			}
+			if !service.ShouldCloseToTray() {
+				quitApp()
+				return
+			}
+			mainWindow.Hide()
+			event.Cancel()
 		}
-		if !service.ShouldCloseToTray() {
-			quitApp()
-			return
-		}
-		mainWindow.Hide()
-		event.Cancel()
-	}
-	mainWindow.RegisterHook(events.Linux.WindowDeleteEvent, hideToTray)
-	mainWindow.RegisterHook(events.Common.WindowClosing, hideToTray)
+		mainWindow.RegisterHook(events.Linux.WindowDeleteEvent, hideToTray)
+		mainWindow.RegisterHook(events.Common.WindowClosing, hideToTray)
 
-	tray = startTray(app, mainWindow, service, appIcon, quitApp)
-	defer func() {
-		if tray != nil {
-			tray.Stop()
+		showWin := func() {
+			application.InvokeAsync(func() {
+				mainWindow.Show().Focus()
+			})
 		}
-		service.ClearStatusSnapshot()
-	}()
+		toggleWin := func() {
+			application.InvokeAsync(func() {
+				if mainWindow.IsVisible() {
+					mainWindow.Hide()
+					return
+				}
+				mainWindow.Show().Focus()
+			})
+		}
+		tray = startTray(service, appIcon, showWin, toggleWin, quitApp)
+		defer func() {
+			if tray != nil {
+				tray.Stop()
+			}
+			service.ClearStatusSnapshot()
+		}()
+	}
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

@@ -13,7 +13,6 @@ import (
 
 	inzoneapp "github.com/Arkanista/OpenINZONE/internal/app"
 	"github.com/godbus/dbus/v5"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func (t *linuxTray) startIPC() {
@@ -49,14 +48,16 @@ func (t *linuxTray) handleIPCConn(c net.Conn) {
 	cmd := strings.TrimSpace(scanner.Text())
 	switch {
 	case cmd == "SHOW":
-		if t.window != nil {
-			application.InvokeAsync(func() {
-				t.window.Show().Focus()
-			})
+		if t.onShow != nil {
+			go t.onShow()
 		}
 		t.TriggerRefresh()
 	case cmd == "REFRESH":
 		t.TriggerRefresh()
+	case cmd == "QUIT":
+		if t.onQuit != nil {
+			go t.onQuit()
+		}
 	case strings.HasPrefix(cmd, "SET_ANC:"):
 		modeStr := strings.TrimPrefix(cmd, "SET_ANC:")
 		if t.service != nil {

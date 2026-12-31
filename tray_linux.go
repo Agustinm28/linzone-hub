@@ -10,15 +10,18 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
+	"os/signal"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	inzoneapp "github.com/Arkanista/OpenINZONE/internal/app"
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
@@ -46,11 +49,11 @@ type sniToolTip struct {
 }
 
 type linuxTray struct {
-	app     *application.App
-	window  *application.WebviewWindow
-	service *inzoneapp.Service
-	onQuit  func()
-	strings trayStrings
+	service  *inzoneapp.Service
+	onShow   func()
+	onToggle func()
+	onQuit   func()
+	strings  trayStrings
 
 	conn      *dbus.Conn
 	props     *prop.Properties
@@ -70,12 +73,115 @@ type linuxTray struct {
 	stopped   atomic.Bool
 }
 
-func startTray(app *application.App, window *application.WebviewWindow, service *inzoneapp.Service, iconPNG []byte, onQuit func()) *linuxTray {
+// runTrayHost runs a lightweight pure-Go tray & IPC host without initializing
+// GTK4 or WebKitGTK. The GUI window is spawned on demand (--window-only) so
+// closing it to the tray reclaims 100% of WebKitGTK/GPU memory back to the OS.
+func runTrayHost(startInTray bool, service *inzoneapp.Service, iconPNG []byte) bool {
+	debug.SetGCPercent(25)
+	debug.SetMemoryLimit(32 << 20)
+
+	exePath, err := os.Executable()
+	if err != nil {
+		log.Printf("os.Executable failed, falling back to direct GUI: %v", err)
+		return false
+	}
+
+	var (
+		guiMu  sync.Mutex
+		guiCmd *exec.Cmd
+		tray   *linuxTray
+	)
+
+	showGUI := func() {
+		guiMu.Lock()
+		if guiCmd != nil {
+			guiMu.Unlock()
+			return
+		}
+		cmd := exec.Command(exePath, "--window-only")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			guiMu.Unlock()
+			log.Printf("failed to launch GUI window: %v", err)
+			return
+		}
+		guiCmd = cmd
+		guiMu.Unlock()
+
+		go func() {
+			_ = cmd.Wait()
+			guiMu.Lock()
+			if guiCmd == cmd {
+				guiCmd = nil
+			}
+			guiMu.Unlock()
+			if tray != nil {
+				tray.TriggerRefresh()
+			}
+		}()
+	}
+
+	closeGUI := func() {
+		guiMu.Lock()
+		cmd := guiCmd
+		guiMu.Unlock()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		}
+	}
+
+	toggleGUI := func() {
+		guiMu.Lock()
+		running := guiCmd != nil
+		guiMu.Unlock()
+		if running {
+			closeGUI()
+			return
+		}
+		showGUI()
+	}
+
+	doneCh := make(chan struct{})
+	var quitOnce sync.Once
+	quitHost := func() {
+		quitOnce.Do(func() {
+			closeGUI()
+			close(doneCh)
+		})
+	}
+
+	tray = startTray(service, iconPNG, showGUI, toggleGUI, quitHost)
+	defer func() {
+		tray.Stop()
+		service.ClearStatusSnapshot()
+	}()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			quitHost()
+		case <-doneCh:
+		}
+	}()
+
+	if !startInTray {
+		showGUI()
+	}
+
+	<-doneCh
+	return true
+}
+
+func startTray(service *inzoneapp.Service, iconPNG []byte, onShow func(), onToggle func(), onQuit func()) *linuxTray {
 	strs := detectTrayStrings()
 	t := &linuxTray{
-		app:         app,
-		window:      window,
 		service:     service,
+		onShow:      onShow,
+		onToggle:    onToggle,
 		onQuit:      onQuit,
 		strings:     strs,
 		title:       "OpenINZONE",
@@ -441,17 +547,9 @@ func formatCompactCell(cell *inzoneapp.BatteryCell) string {
 }
 
 func (t *linuxTray) toggleWindow() {
-	if t.window == nil {
-		return
+	if t.onToggle != nil {
+		go t.onToggle()
 	}
-	application.InvokeAsync(func() {
-		if t.window.IsVisible() {
-			t.window.Hide()
-			return
-		}
-		t.window.Show().Focus()
-		t.TriggerRefresh()
-	})
 }
 
 func (t *linuxTray) Activate(_, _ int32) *dbus.Error {

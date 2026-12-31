@@ -9,16 +9,19 @@ import (
 	_ "image/png"
 	"log"
 	"os"
+	"os/exec"
+	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
 	linzoneapp "github.com/patyhank/linzone-hub/internal/app"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
@@ -28,6 +31,9 @@ const (
 	sniMenuIface     = "com.canonical.dbusmenu"
 	sniWatcherName   = "org.kde.StatusNotifierWatcher"
 	sniWatcherPath   = dbus.ObjectPath("/StatusNotifierWatcher")
+	trayControlName  = "dev.patyhank.LinzoneHub.Tray"
+	trayControlPath  = dbus.ObjectPath("/Control")
+	trayControlIface = "dev.patyhank.LinzoneHub.Tray"
 	trayPollInterval = 25 * time.Second
 )
 
@@ -292,11 +298,10 @@ func detectTrayStrings() trayStrings {
 }
 
 type linuxTray struct {
-	app     *application.App
-	window  *application.WebviewWindow
-	service *linzoneapp.Service
-	onQuit  func()
-	strings trayStrings
+	service  *linzoneapp.Service
+	onToggle func()
+	onQuit   func()
+	strings  trayStrings
 
 	conn      *dbus.Conn
 	props     *prop.Properties
@@ -315,12 +320,170 @@ type linuxTray struct {
 	stopped   atomic.Bool
 }
 
-func startTray(app *application.App, window *application.WebviewWindow, service *linzoneapp.Service, iconPNG []byte, onQuit func()) *linuxTray {
+type trayControl struct {
+	onShow   func()
+	onToggle func()
+	onQuit   func()
+}
+
+func (c *trayControl) ShowWindow() *dbus.Error {
+	if c.onShow != nil {
+		go c.onShow()
+	}
+	return nil
+}
+
+func (c *trayControl) ToggleWindow() *dbus.Error {
+	if c.onToggle != nil {
+		go c.onToggle()
+	}
+	return nil
+}
+
+func (c *trayControl) Quit() *dbus.Error {
+	if c.onQuit != nil {
+		go c.onQuit()
+	}
+	return nil
+}
+
+// runTrayHost runs a lightweight, pure-Go system tray host on Linux without
+// initializing GTK4 or WebKitGTK. The GUI window is spawned on demand as a
+// short-lived child process (--window-only), so closing the window reclaims
+// 100% of WebKitGTK/GPU memory back to the OS.
+func runTrayHost(startInTray bool, iconPNG []byte) bool {
+	// Keep Go heap compact while sitting in the background.
+	debug.SetGCPercent(25)
+	debug.SetMemoryLimit(32 << 20)
+
+	ctrlConn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		log.Printf("session D-Bus unavailable, falling back to direct GUI: %v", err)
+		return false
+	}
+	defer func() { _ = ctrlConn.Close() }()
+
+	reply, err := ctrlConn.RequestName(trayControlName, dbus.NameFlagDoNotQueue)
+	if err != nil {
+		log.Printf("failed to claim %s, falling back to direct GUI: %v", trayControlName, err)
+		return false
+	}
+	if reply == dbus.RequestNameReplyExists {
+		if !startInTray {
+			obj := ctrlConn.Object(trayControlName, trayControlPath)
+			_ = obj.Call(trayControlIface+".ShowWindow", 0).Err
+		}
+		return true
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		log.Printf("os.Executable failed, falling back to direct GUI: %v", err)
+		return false
+	}
+
+	var (
+		guiMu  sync.Mutex
+		guiCmd *exec.Cmd
+		tray   *linuxTray
+	)
+
+	showGUI := func() {
+		guiMu.Lock()
+		if guiCmd != nil {
+			guiMu.Unlock()
+			return
+		}
+		cmd := exec.Command(exePath, "--window-only")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			guiMu.Unlock()
+			log.Printf("failed to launch GUI window: %v", err)
+			return
+		}
+		guiCmd = cmd
+		guiMu.Unlock()
+
+		go func() {
+			_ = cmd.Wait()
+			guiMu.Lock()
+			if guiCmd == cmd {
+				guiCmd = nil
+			}
+			guiMu.Unlock()
+			if tray != nil {
+				tray.TriggerRefresh()
+			}
+		}()
+	}
+
+	closeGUI := func() {
+		guiMu.Lock()
+		cmd := guiCmd
+		guiMu.Unlock()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		}
+	}
+
+	toggleGUI := func() {
+		guiMu.Lock()
+		running := guiCmd != nil
+		guiMu.Unlock()
+		if running {
+			closeGUI()
+			return
+		}
+		showGUI()
+	}
+
+	doneCh := make(chan struct{})
+	var quitOnce sync.Once
+	quitHost := func() {
+		quitOnce.Do(func() {
+			closeGUI()
+			close(doneCh)
+		})
+	}
+
+	ctrl := &trayControl{
+		onShow:   showGUI,
+		onToggle: toggleGUI,
+		onQuit:   quitHost,
+	}
+	if err := ctrlConn.Export(ctrl, trayControlPath, trayControlIface); err != nil {
+		log.Printf("failed to export tray control: %v", err)
+	}
+
+	service := linzoneapp.NewService()
+	tray = startTray(service, iconPNG, toggleGUI, quitHost)
+	defer tray.Stop()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			quitHost()
+		case <-doneCh:
+		}
+	}()
+
+	if !startInTray {
+		showGUI()
+	}
+
+	<-doneCh
+	return true
+}
+
+func startTray(service *linzoneapp.Service, iconPNG []byte, onToggle func(), onQuit func()) *linuxTray {
 	strs := detectTrayStrings()
 	t := &linuxTray{
-		app:         app,
-		window:      window,
 		service:     service,
+		onToggle:    onToggle,
 		onQuit:      onQuit,
 		strings:     strs,
 		title:       "LINZONE Hub",
@@ -719,17 +882,9 @@ func formatCompactCell(cell *linzoneapp.BatteryCell) string {
 }
 
 func (t *linuxTray) toggleWindow() {
-	if t.window == nil {
-		return
+	if t.onToggle != nil {
+		go t.onToggle()
 	}
-	application.InvokeAsync(func() {
-		if t.window.IsVisible() {
-			t.window.Hide()
-			return
-		}
-		t.window.Show().Focus()
-		t.TriggerRefresh()
-	})
 }
 
 func (t *linuxTray) Activate(_, _ int32) *dbus.Error {

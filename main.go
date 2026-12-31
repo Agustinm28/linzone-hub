@@ -20,7 +20,12 @@ var appIcon []byte
 
 func main() {
 	startInTray := flag.Bool("tray", false, "Start minimized in the system tray")
+	windowOnly := flag.Bool("window-only", false, "Run only the GUI window (spawned on demand by the tray host)")
 	flag.Parse()
+
+	if !*windowOnly && runTrayHost(*startInTray, appIcon) {
+		return
+	}
 
 	service := linzoneapp.NewService()
 	var quitting atomic.Bool
@@ -37,7 +42,7 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Linux: application.LinuxOptions{
-			DisableQuitOnLastWindowClosed: true,
+			DisableQuitOnLastWindowClosed: !*windowOnly,
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -50,7 +55,7 @@ func main() {
 		Height:           860,
 		MinWidth:         660,
 		MinHeight:        620,
-		Hidden:           *startInTray,
+		Hidden:           *startInTray && !*windowOnly,
 		BackgroundColour: application.NewRGB(13, 13, 16),
 		URL:              "/",
 		Linux: application.LinuxWindow{
@@ -58,29 +63,39 @@ func main() {
 		},
 	})
 
-	hideToTray := func(event *application.WindowEvent) {
-		if quitting.Load() {
-			return
+	if !*windowOnly {
+		hideToTray := func(event *application.WindowEvent) {
+			if quitting.Load() {
+				return
+			}
+			mainWindow.Hide()
+			event.Cancel()
 		}
-		mainWindow.Hide()
-		event.Cancel()
-	}
-	mainWindow.RegisterHook(events.Linux.WindowDeleteEvent, hideToTray)
-	mainWindow.RegisterHook(events.Common.WindowClosing, hideToTray)
+		mainWindow.RegisterHook(events.Linux.WindowDeleteEvent, hideToTray)
+		mainWindow.RegisterHook(events.Common.WindowClosing, hideToTray)
 
-	var tray interface{ Stop() }
-	tray = startTray(app, mainWindow, service, appIcon, func() {
-		quitting.Store(true)
-		if tray != nil {
-			tray.Stop()
-		}
-		app.Quit()
-	})
-	defer func() {
-		if tray != nil {
-			tray.Stop()
-		}
-	}()
+		var tray interface{ Stop() }
+		tray = startTray(service, appIcon, func() {
+			application.InvokeAsync(func() {
+				if mainWindow.IsVisible() {
+					mainWindow.Hide()
+					return
+				}
+				mainWindow.Show().Focus()
+			})
+		}, func() {
+			quitting.Store(true)
+			if tray != nil {
+				tray.Stop()
+			}
+			app.Quit()
+		})
+		defer func() {
+			if tray != nil {
+				tray.Stop()
+			}
+		}()
+	}
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

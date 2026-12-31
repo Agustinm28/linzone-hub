@@ -4,12 +4,15 @@ package main
 
 import (
 	linzoneapp "github.com/patyhank/linzone-hub/internal/app"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type noopTray struct{}
 
-func startTray(_ *application.App, _ *application.WebviewWindow, _ *linzoneapp.Service, _ []byte, _ func()) *noopTray {
+func runTrayHost(_ bool, _ []byte) bool {
+	return false
+}
+
+func startTray(_ *linzoneapp.Service, _ []byte, _ func(), _ func()) *noopTray {
 	return &noopTray{}
 }
 

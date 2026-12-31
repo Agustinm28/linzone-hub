@@ -46,6 +46,8 @@
 #define INZONE_HCI_EVT_BATTERY_INFO		0x04
 
 #define INZONE_CACHE_MS			30000
+#define INZONE_RETRY_MS			5000
+#define INZONE_MAX_MISSES		2
 #define INZONE_RESPONSE_TIMEOUT_MS		1200
 
 enum inzone_kind {
@@ -80,6 +82,7 @@ struct inzone_battery {
 	struct completion response_ready;
 	struct inzone_power supplies[INZONE_SLOT_COUNT];
 	unsigned long last_update;
+	unsigned int misses;
 	u16 tx_id;
 	u16 pending_kbm_cmd;
 	bool present[INZONE_SLOT_COUNT];
@@ -134,6 +137,29 @@ static u8 inzone_hci_checksum(u8 address, u8 event_id, u8 event_type, u16 tx_id)
 	return sum & 0xff;
 }
 
+/*
+ * Some INZONE interfaces have no interrupt OUT endpoint, so usbhid returns
+ * -ENOSYS for output reports. Fall back to SET_REPORT on the control endpoint,
+ * as hidraw does. The buffer has to be heap allocated: it is used for DMA.
+ */
+static int inzone_output_report(struct hid_device *hdev, const u8 *report, size_t size)
+{
+	u8 *buf;
+	int ret;
+
+	buf = kmemdup(report, size, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	ret = hid_hw_output_report(hdev, buf, size);
+	if (ret == -ENOSYS)
+		ret = hid_hw_raw_request(hdev, buf[0], buf, size,
+					 HID_OUTPUT_REPORT, HID_REQ_SET_REPORT);
+
+	kfree(buf);
+	return ret;
+}
+
 static int inzone_send_hci_get(struct inzone_battery *bat, u8 event_id)
 {
 	u16 tx_id = ++bat->tx_id;
@@ -161,7 +187,7 @@ static int inzone_send_hci_get(struct inzone_battery *bat, u8 event_id)
 	report[1] = ARRAY_SIZE(payload);
 	memcpy(&report[2], payload, sizeof(payload));
 
-	ret = hid_hw_output_report(bat->hdev, report, sizeof(report));
+	ret = inzone_output_report(bat->hdev, report, sizeof(report));
 	if (ret < 0)
 		return ret;
 
@@ -186,7 +212,7 @@ static int inzone_send_kbm_get(struct inzone_battery *bat, u16 command)
 	report[3] = 0x00;
 	report[4] = 0x00;
 
-	ret = hid_hw_output_report(bat->hdev, report, sizeof(report));
+	ret = inzone_output_report(bat->hdev, report, sizeof(report));
 	if (ret < 0)
 		return ret;
 
@@ -203,8 +229,12 @@ static bool inzone_set_cell(struct inzone_battery *bat, enum inzone_battery_slot
 	int new_status;
 	bool changed;
 
-	if (capacity > 100)
-		return false;
+	/* Out of range: this part is not reporting (in the case or off). */
+	if (capacity > 100) {
+		changed = bat->present[slot];
+		bat->present[slot] = false;
+		return changed;
+	}
 
 	new_status = status == 1 ? POWER_SUPPLY_STATUS_CHARGING :
 				   POWER_SUPPLY_STATUS_DISCHARGING;
@@ -253,6 +283,35 @@ static void inzone_notify_supplies(struct inzone_battery *bat)
 	}
 }
 
+static void inzone_mark_absent(struct inzone_battery *bat)
+{
+	int i;
+
+	for (i = 0; i < INZONE_SLOT_COUNT; i++) {
+		if (!bat->present[i])
+			continue;
+		bat->present[i] = false;
+		if (bat->supplies[i].psy)
+			power_supply_changed(bat->supplies[i].psy);
+	}
+}
+
+/*
+ * No answer: retry soon, and drop the stale values after a few misses.
+ * Moving last_update keeps every property read from waiting for a timeout.
+ */
+static int inzone_query_failed(struct inzone_battery *bat, int error)
+{
+	if (++bat->misses >= INZONE_MAX_MISSES) {
+		inzone_mark_absent(bat);
+		WRITE_ONCE(bat->last_update, jiffies);
+	} else {
+		WRITE_ONCE(bat->last_update, jiffies -
+			   msecs_to_jiffies(INZONE_CACHE_MS - INZONE_RETRY_MS));
+	}
+	return error;
+}
+
 static int inzone_refresh_locked(struct inzone_battery *bat)
 {
 	int ret;
@@ -265,7 +324,7 @@ static int inzone_refresh_locked(struct inzone_battery *bat)
 	if (bat->kind == INZONE_KIND_KBM) {
 		ret = inzone_send_kbm_get(bat, INZONE_KBM_CMD_GET_CURRENT_BATTERY);
 		if (ret)
-			return ret;
+			return inzone_query_failed(bat, ret);
 
 		was_present = bat->present[INZONE_SLOT_HEADSET];
 		percent = bat->capacity[INZONE_SLOT_HEADSET];
@@ -274,14 +333,16 @@ static int inzone_refresh_locked(struct inzone_battery *bat)
 		if (ret == 0 && bat->present[INZONE_SLOT_HEADSET] && was_present)
 			bat->capacity[INZONE_SLOT_HEADSET] = percent;
 
+		bat->misses = 0;
 		WRITE_ONCE(bat->last_update, jiffies);
 		return 0;
 	}
 
 	ret = inzone_send_hci_get(bat, INZONE_HCI_EVT_BATTERY_INFO);
 	if (ret)
-		return ret;
+		return inzone_query_failed(bat, ret);
 
+	bat->misses = 0;
 	WRITE_ONCE(bat->last_update, jiffies);
 	return 0;
 }
@@ -553,6 +614,9 @@ static int inzone_probe(struct hid_device *hdev, const struct hid_device_id *id)
 		if (ret)
 			goto err_stop;
 	}
+
+	/* Input is held back during probe: without this the answer never arrives. */
+	hid_device_io_start(hdev);
 
 	mutex_lock(&bat->lock);
 	if (inzone_refresh_locked(bat) != 0)

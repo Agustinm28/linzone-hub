@@ -272,6 +272,22 @@ export function SetSurround(index, enabled) {
     return $Call.ByID(2691789515, index, enabled);
 }
 
+/**
+ * @returns {$CancellablePromise<{ enabled: boolean, startInTray: boolean }>}
+ */
+export function GetAutostartSettings() {
+    return $Call.ByName("github.com/patyhank/linzone-hub/internal/app.Service.GetAutostartSettings");
+}
+
+/**
+ * @param {boolean} enabled
+ * @param {boolean} startInTray
+ * @returns {$CancellablePromise<{ enabled: boolean, startInTray: boolean }>}
+ */
+export function SetAutostartSettings(enabled, startInTray) {
+    return $Call.ByName("github.com/patyhank/linzone-hub/internal/app.Service.SetAutostartSettings", enabled, startInTray);
+}
+
 // Private type creation functions
 const $$createType0 = $models.FeatureStatus.createFrom;
 const $$createType1 = $Create.Array($$createType0);

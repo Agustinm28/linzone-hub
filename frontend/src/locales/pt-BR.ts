@@ -207,4 +207,9 @@ export const ptBR: Record<string, string> = {
   'Refresh': 'Atualizar',
   'Rescan': 'Reescanear',
   'Demo / No hardware': 'Sem hardware',
+  'Startup': 'Inicialização',
+  'Start with system': 'Iniciar com o sistema',
+  'Start in system tray (without window)': 'Iniciar na bandeja do sistema (sem janela)',
+  'Startup settings saved': 'Configurações de inicialização salvas',
+  'Creates an XDG autostart entry (~/.config/autostart/dev.patyhank.linzonehub.desktop). When "Start in system tray" is enabled, LINZONE Hub launches with --tray and keeps RAM minimal until you open the window.': 'Cria uma entrada XDG de autostart (~/.config/autostart/dev.patyhank.linzonehub.desktop). Com "Iniciar na bandeja" ativado, inicia com --tray usando o mínimo de RAM.',
 };

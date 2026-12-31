@@ -68,6 +68,9 @@
   let modelMap: ModelIconMap = $state({});
   let activeTab: (typeof tabs)[number] = $state('Live');
   let loading = $state(false);
+  let autostartEnabled = $state(false);
+  let startInTray = $state(false);
+  let savingAutostart = $state(false);
   let lastUpdated = $state('');
   let message = $state<{ key: string; values: Record<string, string>; translatedValues: string[] }>({ key: 'Ready', values: {}, translatedValues: [] });
   let error = $state('');
@@ -451,6 +454,31 @@
     setMessage('已載入 profile：{name}', { name: profile.name });
   }
 
+  async function loadAutostartSettings() {
+    try {
+      const settings = await Service.GetAutostartSettings();
+      autostartEnabled = Boolean(settings?.enabled);
+      startInTray = Boolean(settings?.startInTray);
+    } catch {
+      // Ignore on unsupported platforms
+    }
+  }
+
+  async function saveAutostartSettings() {
+    savingAutostart = true;
+    error = '';
+    try {
+      const updated = await Service.SetAutostartSettings(autostartEnabled, startInTray);
+      autostartEnabled = Boolean(updated?.enabled);
+      startInTray = Boolean(updated?.startInTray);
+      setMessage('Startup settings saved');
+    } catch (err) {
+      error = String(err);
+    } finally {
+      savingAutostart = false;
+    }
+  }
+
   function exportProfiles() { setMessage('{json}', { json: JSON.stringify(profiles) }); }
 
   onMount(() => {
@@ -464,12 +492,14 @@
       profileName = t('Default headset profile');
       profiles = [{ id: 1, name: profileName, preset: 'FLAT', axis: 'STANDARD', eq: eqBands.map(() => 0), controls: {} }];
     }
+    void loadAutostartSettings();
     void refreshDevices();
 
     const refreshOnVisible = () => {
       if (document.hidden || loading) return;
       if (devices.length === 0) {
-        void refreshDevices();
+        void loadAutostartSettings();
+    void refreshDevices();
       } else {
         void refreshState(true);
       }
@@ -480,7 +510,8 @@
     const timer = window.setInterval(() => {
       if (loading || document.hidden) return;
       if (devices.length === 0) {
-        void refreshDevices();
+        void loadAutostartSettings();
+    void refreshDevices();
       } else {
         void refreshState(true);
       }
@@ -887,6 +918,22 @@
           {/each}
         </select>
       </label>
+    </section>
+
+    <section class="panel-card settings-stack">
+      <div class="section-header">
+        <span class="section-title">{t('Startup')}</span>
+        <span class="section-meta">{t('Desktop')}</span>
+      </div>
+      <label class="check">
+        <input type="checkbox" bind:checked={autostartEnabled} onchange={saveAutostartSettings} disabled={savingAutostart} />
+        {t('Start with system')}
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={startInTray} onchange={saveAutostartSettings} disabled={savingAutostart || !autostartEnabled} />
+        {t('Start in system tray (without window)')}
+      </label>
+      <p class="muted">{t('Creates an XDG autostart entry (~/.config/autostart/dev.patyhank.linzonehub.desktop). When "Start in system tray" is enabled, LINZONE Hub launches with --tray and keeps RAM minimal until you open the window.')}</p>
     </section>
 
     <section class="panel-card settings-stack">

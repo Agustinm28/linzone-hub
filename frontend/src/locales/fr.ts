@@ -207,4 +207,9 @@ export const fr: Record<string, string> = {
   'Refresh': 'Actualiser',
   'Rescan': 'Rescanner',
   'Demo / No hardware': 'Aucun matériel',
+  'Startup': 'Démarrage',
+  'Start with system': 'Démarrer avec le système',
+  'Start in system tray (without window)': 'Démarrer dans la barre système (sans fenêtre)',
+  'Startup settings saved': 'Paramètres de démarrage enregistrés',
+  'Creates an XDG autostart entry (~/.config/autostart/dev.patyhank.linzonehub.desktop). When "Start in system tray" is enabled, LINZONE Hub launches with --tray and keeps RAM minimal until you open the window.': 'Crée une entrée XDG autostart (~/.config/autostart/dev.patyhank.linzonehub.desktop). Avec le démarrage en barre système, lance avec --tray et limite la RAM.',
 };

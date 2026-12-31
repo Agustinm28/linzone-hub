@@ -207,4 +207,9 @@ export const ja: Record<string, string> = {
   'Refresh': '更新',
   'Rescan': '再スキャン',
   'Demo / No hardware': 'ハードウェアなし',
+  'Startup': 'スタートアップ',
+  'Start with system': 'システム起動時に自動起動',
+  'Start in system tray (without window)': 'システムトレイで起動（ウィンドウなし）',
+  'Startup settings saved': '起動設定を保存しました',
+  'Creates an XDG autostart entry (~/.config/autostart/dev.patyhank.linzonehub.desktop). When "Start in system tray" is enabled, LINZONE Hub launches with --tray and keeps RAM minimal until you open the window.': 'XDG 自動起動エントリ（~/.config/autostart/dev.patyhank.linzonehub.desktop）を作成します。トレイ起動を有効にすると --tray で起動しメモリ使用量を最小限に保ちます。',
 };

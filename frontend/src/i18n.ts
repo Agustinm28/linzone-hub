@@ -1,4 +1,21 @@
-export type Language = 'zh-TW' | 'en' | 'pl';
+import { de } from './locales/de';
+import { es } from './locales/es';
+import { fr } from './locales/fr';
+import { ja } from './locales/ja';
+import { ptBR } from './locales/pt-BR';
+
+export type Language = 'en' | 'es' | 'pt-BR' | 'fr' | 'de' | 'ja' | 'pl' | 'zh-TW';
+
+export const AVAILABLE_LANGUAGES: { code: Language; label: string }[] = [
+  { code: 'en', label: 'English' },
+  { code: 'es', label: 'Español' },
+  { code: 'pt-BR', label: 'Português (BR)' },
+  { code: 'fr', label: 'Français' },
+  { code: 'de', label: 'Deutsch' },
+  { code: 'ja', label: '日本語' },
+  { code: 'pl', label: 'Polski' },
+  { code: 'zh-TW', label: '繁體中文' },
+];
 
 const translations: Record<Language, Record<string, string>> = {
   'zh-TW': {
@@ -504,8 +521,41 @@ const translations: Record<Language, Record<string, string>> = {
     'Rescan': 'Skanuj',
     'Demo / No hardware': 'Brak sprzętu',
   },
+  es,
+  'pt-BR': ptBR,
+  fr,
+  de,
+  ja,
 };
 
+export function isSupportedLanguage(value: string | null | undefined): value is Language {
+  return Boolean(value && value in translations);
+}
+
+export function detectLanguage(saved?: string | null): Language {
+  if (isSupportedLanguage(saved)) return saved;
+
+  const candidates = typeof navigator !== 'undefined'
+    ? (navigator.languages?.length ? navigator.languages : [navigator.language])
+    : [];
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const normalized = raw.toLowerCase();
+    if (isSupportedLanguage(raw)) return raw;
+    if (normalized.startsWith('es')) return 'es';
+    if (normalized.startsWith('pt')) return 'pt-BR';
+    if (normalized.startsWith('fr')) return 'fr';
+    if (normalized.startsWith('de')) return 'de';
+    if (normalized.startsWith('ja')) return 'ja';
+    if (normalized.startsWith('pl')) return 'pl';
+    if (normalized.startsWith('zh-tw') || normalized.startsWith('zh-hk') || normalized.startsWith('zh-hant') || normalized === 'zh') return 'zh-TW';
+    if (normalized.startsWith('en')) return 'en';
+  }
+
+  return 'en';
+}
+
 export function translate(language: Language, text: string): string {
-  return translations[language][text] ?? text;
+  return translations[language]?.[text] ?? translations.en[text] ?? text;
 }

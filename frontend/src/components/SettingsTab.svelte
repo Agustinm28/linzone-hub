@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { translate, type Language } from '../i18n';
+  import { AVAILABLE_LANGUAGES, translate, type Language } from '../i18n';
 
   let {
-    language,
+    language = $bindable(),
     closeToTray = $bindable(),
     launchAtLogin = $bindable(),
     batteryNotificationsEnabled = $bindable(),
@@ -12,6 +12,7 @@
     sendingTestNotification = false,
     minPollSeconds = 25,
     maxPollSeconds = 3600,
+    onChangeLanguage,
     onPersistAppSettings,
     onSavePollInterval,
     onSendTestNotification,
@@ -26,6 +27,7 @@
     sendingTestNotification?: boolean;
     minPollSeconds?: number;
     maxPollSeconds?: number;
+    onChangeLanguage: () => void;
     onPersistAppSettings: () => void;
     onSavePollInterval: () => void;
     onSendTestNotification: () => void;
@@ -35,6 +37,21 @@
     return translate(language, key);
   }
 </script>
+
+<section class="panel-card settings-stack">
+  <div class="section-header">
+    <span class="section-title">{t('語言')}</span>
+    <span class="section-meta">{t('Settings')}</span>
+  </div>
+  <label>
+    {t('語言')}
+    <select bind:value={language} onchange={onChangeLanguage} aria-label={t('語言')}>
+      {#each AVAILABLE_LANGUAGES as item}
+        <option value={item.code}>{item.label}</option>
+      {/each}
+    </select>
+  </label>
+</section>
 
 <section class="panel-card settings-stack">
   <div class="section-header">

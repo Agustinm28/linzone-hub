@@ -4,7 +4,7 @@
   import { NotificationService } from '../bindings/github.com/wailsapp/wails/v3/pkg/services/notifications/index.js';
   import BatteryRing, { type BatteryCell } from './components/BatteryRing.svelte';
   import SettingsTab from './components/SettingsTab.svelte';
-  import { translate, type Language } from './i18n';
+  import { detectLanguage, translate, type Language } from './i18n';
 
   const authorURL = 'https://github.com/Arkanista';
   const repoURL = 'https://github.com/Arkanista/OpenINZONE';
@@ -38,7 +38,7 @@
   type Profile = { id: number; name: string; preset: string; axis: string; eq: number[]; controls: Record<string, number | boolean> };
   type ModelIconMap = { products?: Record<string, { marketing_name: string; icon_file: string }>; pid_map?: Record<string, string> };
 
-  let language = $state<Language>('zh-TW');
+  let language = $state<Language>(detectLanguage());
   function t(text: string): string { return translate(language, text); }
 
   const eqBands = ['31.5', '63', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
@@ -432,13 +432,7 @@
   onMount(() => {
     fetch('/inzone-assets/model_icon_map.json').then((r) => r.json()).then((value) => (modelMap = value)).catch(() => undefined);
     const savedLanguage = readStorage('openinzone.language', 'linzone.language');
-    if (savedLanguage === 'zh-TW' || savedLanguage === 'en' || savedLanguage === 'pl') {
-      language = savedLanguage;
-    } else if (navigator.language.toLowerCase().startsWith('pl')) {
-      language = 'pl';
-    } else if (navigator.language.toLowerCase().startsWith('en')) {
-      language = 'en';
-    }
+    language = detectLanguage(savedLanguage);
     document.documentElement.lang = language;
     const saved = readStorage('openinzone.profiles', 'linzone.profiles');
     if (saved) {
@@ -513,12 +507,6 @@
           {t('Demo / No hardware')}
         {/if}
       </span>
-
-      <select class="lang-select" bind:value={language} onchange={changeLanguage} aria-label={t('語言')}>
-        <option value="zh-TW">繁中</option>
-        <option value="en">EN</option>
-        <option value="pl">PL</option>
-      </select>
 
       <button onclick={() => refreshState()} disabled={loading || devices.length === 0}>{t('Refresh')}</button>
       <button class="primary" onclick={refreshDevices} disabled={loading}>{t('Rescan')}</button>
@@ -801,7 +789,7 @@
 
   {#if activeTab === 'Settings'}
     <SettingsTab
-      {language}
+      bind:language
       bind:closeToTray
       bind:launchAtLogin
       bind:batteryNotificationsEnabled
@@ -811,6 +799,7 @@
       {sendingTestNotification}
       minPollSeconds={minBatteryPollIntervalSeconds}
       maxPollSeconds={maxBatteryPollIntervalSeconds}
+      onChangeLanguage={changeLanguage}
       onPersistAppSettings={() => void persistAppSettings()}
       onSavePollInterval={saveBatteryPollInterval}
       onSendTestNotification={() => void sendTestNotification()}

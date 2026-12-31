@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Service } from '../bindings/github.com/patyhank/linzone-hub/internal/app/index.js';
   import { NotificationService } from '../bindings/github.com/wailsapp/wails/v3/pkg/services/notifications/index.js';
-  import { translate, type Language } from './i18n';
+  import { AVAILABLE_LANGUAGES, detectLanguage, translate, type Language } from './i18n';
 
   type DeviceSummary = { index: number; path: string; model: string; product: string; manufacturer: string; serial: string; vendorId: number; productId: number; usagePage: number; usage: number; interface: number; kind: 'headset' | 'buds' | 'mouse' | 'keyboard' | string; isBuds: boolean };
   type BatteryCell = { percent: number; status: number };
@@ -21,7 +21,7 @@
   type Profile = { id: number; name: string; preset: string; axis: string; eq: number[]; controls: Record<string, number | boolean> };
   type ModelIconMap = { products?: Record<string, { marketing_name: string; icon_file: string }>; pid_map?: Record<string, string> };
 
-  let language = $state<Language>('zh-TW');
+  let language = $state<Language>(detectLanguage());
   function t(text: string): string { return translate(language, text); }
 
   const eqBands = ['31.5', '63', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
@@ -455,14 +455,7 @@
 
   onMount(() => {
     fetch('/inzone-assets/model_icon_map.json').then((r) => r.json()).then((value) => (modelMap = value)).catch(() => undefined);
-    const savedLanguage = localStorage.getItem('linzone.language');
-    if (savedLanguage === 'zh-TW' || savedLanguage === 'en' || savedLanguage === 'pl') {
-      language = savedLanguage;
-    } else if (navigator.language.toLowerCase().startsWith('pl')) {
-      language = 'pl';
-    } else if (navigator.language.toLowerCase().startsWith('en')) {
-      language = 'en';
-    }
+    language = detectLanguage();
     document.documentElement.lang = language;
     const saved = localStorage.getItem('linzone.profiles');
     if (saved) {
@@ -601,12 +594,6 @@
           {t('Demo / No hardware')}
         {/if}
       </span>
-
-      <select class="lang-select" bind:value={language} onchange={changeLanguage} aria-label={t('語言')}>
-        <option value="zh-TW">繁中</option>
-        <option value="en">EN</option>
-        <option value="pl">PL</option>
-      </select>
 
       <button onclick={() => refreshState()} disabled={loading || devices.length === 0}>{t('Refresh')}</button>
       <button class="primary" onclick={refreshDevices} disabled={loading}>{t('Rescan')}</button>
@@ -887,6 +874,21 @@
   {/if}
 
   {#if activeTab === 'Settings'}
+    <section class="panel-card settings-stack">
+      <div class="section-header">
+        <span class="section-title">{t('語言')}</span>
+        <span class="section-meta">{t('Settings')}</span>
+      </div>
+      <label>
+        {t('語言')}
+        <select bind:value={language} onchange={changeLanguage} aria-label={t('語言')}>
+          {#each AVAILABLE_LANGUAGES as item}
+            <option value={item.code}>{item.label}</option>
+          {/each}
+        </select>
+      </label>
+    </section>
+
     <section class="panel-card settings-stack">
       <div class="section-header">
         <span class="section-title">{t('Notifications')}</span>

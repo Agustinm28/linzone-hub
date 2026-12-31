@@ -50,6 +50,15 @@ func TestFormatTrayBattery(t *testing.T) {
 	if enDesc != "Left: 89%  |  Right: 90% ⚡  |  Case: 57%" {
 		t.Fatalf("enDesc = %q", enDesc)
 	}
+
+	t.Setenv("LC_ALL", "es_AR.UTF-8")
+	esTitle, esDesc, _ := formatTrayBattery(snap, detectTrayStrings())
+	if esTitle != "INZONE Buds — Izq 89% · Der 90%⚡ · Estuche 57%" {
+		t.Fatalf("esTitle = %q", esTitle)
+	}
+	if esDesc != "Izquierdo: 89%  |  Derecho: 90% ⚡  |  Estuche: 57%" {
+		t.Fatalf("esDesc = %q", esDesc)
+	}
 }
 
 func TestPngBytesToSNIAndPropPointer(t *testing.T) {

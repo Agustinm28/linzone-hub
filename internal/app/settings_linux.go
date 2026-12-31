@@ -62,7 +62,7 @@ Exec=%s
 Icon=openinzone
 Terminal=false
 Categories=Settings;HardwareSettings;
-StartupWMClass=OpenINZONE
+StartupWMClass=org.wails.openinzone
 X-GNOME-Autostart-enabled=true
 `, resolveAutostartExec())
 }

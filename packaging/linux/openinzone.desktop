@@ -6,4 +6,4 @@ Exec=openinzone
 Icon=openinzone
 Terminal=false
 Categories=Settings;HardwareSettings;
-StartupWMClass=OpenINZONE
+StartupWMClass=org.wails.openinzone

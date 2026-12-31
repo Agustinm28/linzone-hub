@@ -6,4 +6,4 @@ Exec=linzone-hub
 Icon=linzone-hub
 Terminal=false
 Categories=Settings;HardwareSettings;
-StartupWMClass=LINZONE Hub
+StartupWMClass=org.wails.linzone_hub
